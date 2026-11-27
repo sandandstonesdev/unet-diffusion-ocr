@@ -13,3 +13,21 @@ diffusion:
 grid:
   lines_for_d0: 20              # deterministyczny wybór z val po seed
   out: runs/d0_grid             # contact-sheety + manifest
+train:                          # D1: pętla ε-prediction (train_unet.py)
+  batch: 16
+  lr: 2.0e-4                    # AdamW, jak notebook D1
+  steps: 20000
+  ema_decay: 0.99
+  w_bucket: 64                  # bucketing szerokości: batch z linii o podobnej W, crop do min W (bez paddingu)
+  val_every: 500
+  ckpt_every: 1000
+  overfit:                     # bramka D1: overfit-check na 1 batchu
+    steps: 5000
+    batch: 8
+    loss_target: 0.02           # loss < ~0.02 i stabilny = architektura OK
+    ddim_steps: 50             # próby z czystego szumu poDDIM — mają odtwarzać linie batcha
+    snapshot_every: 1000
+    restore_t0: 0.7            # bramka właściwa: roundtrip q_sample(t0) -> DDIM -> 0
+    restore_target: 0.01       # MSE vs oryginały w [0,1] — to przypadek użycia D2
+checkpoint: checkpoints/diffusion
+

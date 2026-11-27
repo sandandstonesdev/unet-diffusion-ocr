@@ -28,11 +28,12 @@ SKAN STRONY
 ```
 
 **Status: WIP** — gotowe: kontrakty (`docs/contracts.md`) + harmonogram
-(`configs/schedule.py` z testami) + loader linii (`data/line_dataset.py` z
-testami) + degradacje G/R (`data/degrade.py` z testami) + **bramka D0
-spełniona** (`make_d0_grid.py`: 200 próbek siatki t_degr; wpis:
-`docs/d0_grid.md`). W trakcie: trening dyfuzora (D1). Planowane: pętla
-`restore()` (D2), ewaluacja ΔCER (D3), detekcja (S0–S2).
+(`configs/schedule.py`) + loader linii (`data/line_dataset.py`) + degradacje
+G/R (`data/degrade.py`) + **bramka D0 spełniona** (`make_d0_grid.py`, wpis:
+`docs/d0_grid.md`) + **bramka D1 spełniona** (`model/` + `train_unet.py`
+--overfit, wpis: `docs/d1_gate.md`: overfit 1 batchu + roundtrip restore).
+W trakcie: pętla SDEdit `restore()` (D2). Planowane: ewaluacja ΔCER (D3),
+detekcja (S0–S2).
 
 Dwa osobne modele, trenowane niezależnie (wspólna tylko klasa sieci `model/unet.py`):
 
@@ -59,7 +60,8 @@ unet-diffusion-ocr/
 │
 ├── docs/
 │   ├── contracts.md           # umowa styków + tabela kontrakt→test→status
-│   └── d0_grid.md             # wpis bramki D0: siatka 200 próbek + sha manifestu
+│   ├── d0_grid.md             # wpis bramki D0: siatka 200 próbek + sha manifestu
+│   └── d1_gate.md             # wpis bramki D1: overfit + roundtrip restore
 │
 ├── configs/
 │   ├── detect.yaml            # hiperparametry detektora (S-tor)
@@ -76,7 +78,8 @@ unet-diffusion-ocr/
 ├── model/
 │   ├── __init__.py
 │   ├── unet.py                # klasa U-Net (M1: 3 piętra, base 32, GN(8)+SiLU) — dla obu modeli
-│   └── time_embed.py          # embedding t (warunkowanie tylko dyfuzora)
+│   ├── time_embed.py          # embedding t (warunkowanie tylko dyfuzora)
+│   └── ddim.py                # sampler DDIM eta=0 (bramka D1 + podstawa restore w D2)
 │
 ├── pipeline/
 │   ├── __init__.py

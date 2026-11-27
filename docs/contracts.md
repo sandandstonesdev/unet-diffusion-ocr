@@ -68,6 +68,28 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
   próbek → `runs/d0_grid/` (PNG + manifest JSONL z sha256); wpis bramki:
   `docs/d0_grid.md`.
 
+## 5a. Model dyfuzyjny (`model/`) — zaimplementowany (D1)
+
+- `sinusoidal_embedding(t[B,1] ułamek, dim=128, T=300) -> (B, dim)`:
+  rdzeń = 4·base 32; drabina częstotliwości **geometryczna π..π·T** (nie 2^k·π
+  jak notebook — przy half=64 najwyższe freq przerastają float32 i łamią
+  „bliskie t → podobne wektory"); `SinEmb`: rdzeń + MLP(128→128→128);
+  t do embeddingu **wyłącznie jako ułamek** (sekcja 2),
+- `UNet(in, out, base=32, levels=3, emb_dim=128)`: GN(8)+SiLU, skipi,
+  padding do wielokrotności 2^levels wewnątrz + crop na wyjściu (W dowolna,
+  przelotowa — sekcja 1); warunkowanie t = **modulacja** `x·(1+scale)+shift`
+  po GN, przed SiLU, per-blokowa projekcja `Linear(128→2·ch)`; detektor
+  woła bez emb (`emb_dim=0`); ~1M parametrów; wyjście bez aktywacji
+  (ε-prediction surowe),
+- `ddim_sample(model, emb_fn, x_start, t_start_idx, acp, steps, eta=0,
+  clamp_x0=True)`: deterministyczny (eta=0); **clamp x̂0 do [-1,1]** —
+  bez niego przy ᾱ→0 łańcuch zszwany z manifolda (patrz `docs/d1_gate.md`);
+  używają go bramka D1 (generacja) i `restore()` w D2 (SDEdit od t0),
+- trening (`train_unet.py`): ε-prediction MSE na `q_sample`, wnętrze [-1,1],
+  AdamW + EMA (inferencja na EMA), bucketing szerokości (crop do min W,
+  bez paddingu); bramka D1: overfit 1 batchu (ε-MSE < 0.02) + roundtrip
+  restore t0=0.7 (MSE < 0.01); wpis: `docs/d1_gate.md`.
+
 ## 6. Mostek S → D (`pipeline/`) — kontrakt, implementacja: S0–S2 / D2
 
 - `DetectedLine`: **surowy wycinek strony** (uint8; splitter nie skaluje i nie
@@ -104,5 +126,8 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 | flow end-to-end (mock, 1 krok treningu) | `test_smoke.py::test_flow_smoke` | gotowy — rośnie z pipeline: D0 degrade_g wpięty, D1 realny model, D2 restore, S2 dewarp |
 | degrade_g: [0,1], W, determinizm | `test_contracts.py::test_degrade_g_contract` | gotowy |
 | degrade_r: [0,1], W, determinizm, kontrast tylko atrament | `test_contracts.py::test_degrade_r_contract` | gotowy |
+| embedding: kształty (B,128), determinizm, bliskie t podobne | `test_model.py::test_sinusoidal_embedding_*` | gotowy |
+| UNet: forward dummy (1,1,32,W), W przelotowa, modulacja t, <5M param | `test_model.py::test_unet_*` | gotowy |
+| DDIM eta=0: kształty, determinizm, clamp x̂0 | `test_model.py::test_ddim_shapes_and_determinism` | gotowy |
 | dewarp: właściciel konwencji [0,1]/H=32 | `test_contracts.py::test_dewarp_contract` | skip → S2 |
 | restore: przelotowość geometrii | `test_contracts.py::test_restore_passthrough_contract` | skip → D2 |
