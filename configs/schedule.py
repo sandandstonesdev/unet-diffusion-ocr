@@ -1,7 +1,7 @@
 """Harmonogram dyfuzyjny: cosinusowy + q_sample (G-degradacja).
 
 Używa go WYŁĄCZNIE dyfuzor (D-tor) — detektor nie ma warunkowania czasem.
-Kontrakty (gwarancje ᾱ/β, tolerycje q_sample): docs/contracts.md, sekcje 2-3.
+Kontrakty (gwarancje ᾱ/β, tolerancje q_sample): docs/contracts.md, sekcje 2-3.
 Testy: tests/test_schedule.py (port asercji z notebooks/d0_schedule_inspect).
 
 Intuicja: obrazek w kroku t to KAWAŁEK ORYGINAŁU + KAWAŁEK SZUMU.
@@ -26,7 +26,7 @@ def cosine_schedule(T: int = 300, s: float = 0.008, beta_max: float = 0.999):
     ᾱ_t = f(t)/f(0), f(t) = cos((t/T + s)/(1+s)·π/2)^2.
     - ᾱ maleje od ~1 do ~0: "ile sygnału zostało po t krokach",
     - β_t = 1 - ᾱ_t/ᾱ_{t-1}: "ile sygnału ginie w JEDNYM kroku",
-    - s = 0.008 spłasza start — pierwsze kroki prawie nic nie niszczą,
+    - s = 0.008 spłaszcza start — pierwsze kroki prawie nic nie niszczą,
     - clamp β <= beta_max chroni koniec harmonogramu (bez clampu β > 1
       i ᾱ zmieniłaby znak — patrz test_schedule_shapes_and_bounds).
     """

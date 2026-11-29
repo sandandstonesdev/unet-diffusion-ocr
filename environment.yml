@@ -1,6 +1,7 @@
 # Środowisko conda — styl wspólny z crnn-ocr (+ torch dla dyfuzora).
-# TODO (D0): dociągnij wersje pytorch/cuda zgodne z crnn-ocr po pierwszych
-# uruchomieniach; na CPU usuń linię pytorch-cuda.
+# GPU (Linux i Windows): build CUDA 12.4 z kanału pytorch — pakiet wozi
+# własny runtime CUDA i cuDNN, wystarczy sterownik NVIDIA.
+# Na CPU: zamień linię pytorch-cuda na pakiet cpuonly.
 name: unet_diffusion_ocr
 channels:
   - pytorch

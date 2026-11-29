@@ -28,11 +28,12 @@ SKAN STRONY
 ```
 
 **Status: WIP** — gotowe: kontrakty (`docs/contracts.md`) + harmonogram
-(`configs/schedule.py` z testami) + loader linii (`data/line_dataset.py` z
-testami) + degradacje G/R (`data/degrade.py` z testami) + **bramka D0
-spełniona** (`make_d0_grid.py`: 200 próbek siatki t_degr; wpis:
-`docs/d0_grid.md`). W trakcie: trening dyfuzora (D1). Planowane: pętla
-`restore()` (D2), ewaluacja ΔCER (D3), detekcja (S0–S2).
+(`configs/schedule.py`) + loader linii (`data/line_dataset.py`) + degradacje
+G/R (`data/degrade.py`) + **bramka D0 spełniona** (`make_d0_grid.py`, wpis:
+`docs/d0_grid.md`) + **bramka D1 spełniona** (`model/` + `train_unet.py`
+--overfit, wpis: `docs/d1_gate.md`: overfit 1 batchu + roundtrip restore).
+W trakcie: pętla SDEdit `restore()` (D2). Planowane: ewaluacja ΔCER (D3),
+detekcja (S0–S2).
 
 Dwa osobne modele, trenowane niezależnie (wspólna tylko klasa sieci `model/unet.py`):
 
@@ -59,7 +60,8 @@ unet-diffusion-ocr/
 │
 ├── docs/
 │   ├── contracts.md           # umowa styków + tabela kontrakt→test→status
-│   └── d0_grid.md             # wpis bramki D0: siatka 200 próbek + sha manifestu
+│   ├── d0_grid.md             # wpis bramki D0: siatka 200 próbek + sha manifestu
+│   └── d1_gate.md             # wpis bramki D1: overfit + roundtrip restore
 │
 ├── configs/
 │   ├── detect.yaml            # hiperparametry detektora (S-tor)
@@ -76,13 +78,14 @@ unet-diffusion-ocr/
 ├── model/
 │   ├── __init__.py
 │   ├── unet.py                # klasa U-Net (M1: 3 piętra, base 32, GN(8)+SiLU) — dla obu modeli
-│   └── time_embed.py          # embedding t (warunkowanie tylko dyfuzora)
+│   ├── time_embed.py          # embedding t (warunkowanie tylko dyfuzora)
+│   └── ddim.py                # sampler DDIM eta=0 (bramka D1 + podstawa restore w D2)
 │
 ├── pipeline/
 │   ├── __init__.py
 │   ├── detect.py              # strona → maska → DetectedLine (S2)
 │   ├── dewarp.py              # resize H=32, prostowanie, skala [0,1]
-│   └── restore.py              # pętla SDEdit (DDIM od t0 do 0) + brama/skip (D2)
+│   └── restore.py             # pętla SDEdit (DDIM od t0 do 0) + brama/skip (D2)
 │
 ├── metrics.py                 # ΔCER — pary val (zdegradowana) vs val (restaurowana)
 ├── train_detect.py            # trening detektora: maski, BCE+Dice (S1)
@@ -91,11 +94,12 @@ unet-diffusion-ocr/
 ├── infer.py                   # skan → lista naprawionych linii (PNG per linia)
 ├── make_d0_grid.py            # bramka D0: siatka 200 próbek G → runs/d0_grid/ (manifest JSONL + sha256)
 │
-├── runs/                      # logi TensorBoard (IGNOROWANE)
+├── runs/                      # logi TensorBoard + artefakty bramek D0/D1 (IGNOROWANE)
 ├── checkpoints/               # modele (IGNOROWANE): detect/, diffusion/
 ├── data/raw/                  # dane pobierane osobno (IGNOROWANE)
 └── tests/                     # kontrakt→test→status (docs/contracts.md):
-                                 # test_schedule, test_line_dataset, test_contracts
+                               # test_schedule, test_line_dataset, test_contracts,
+                               # test_model, test_smoke
 ```
 
 `data/raw/`, `runs/`, `checkpoints/` ignorowane przez git — dane i artefakty, nie kod.
@@ -143,7 +147,7 @@ def restore(degraded: Tensor, t0: float | None = None) -> Tensor:
 
 ## Dane
 
-Dwa datasety (styl crnn-ocr: trening / ewaluacja / test):
+Dwa zbiory danych (styl crnn-ocr: trening / ewaluacja / test):
 
 | | Dyfuzor (D) | Detektor (S) |
 |---|---|---|
@@ -163,7 +167,7 @@ Uwaga: ehri-pl-lines to ortografia historyczna — przed ΔCER przefiltruj tekst
 charset 84 klas z crnn-ocr. Atrybucja: ehri-pl-lines — EHRI / Archiwum ŻIH, CC-BY 4.0;
 ocr-pl-lines — MIT.
 
-## Setup
+## Instalacja
 
 ```bash
 conda env create -f environment.yml
@@ -187,7 +191,7 @@ mapa 2D, kontrola halucynacji na liniach czystych, test realny na ehri-pl-lines)
 
 ## Licencja
 
-Kod projektu: licencja **MIT** — pełny tekst w [LICENSE](https://github.com/sandandstonesdev/crnn-ocr/blob/main/LICENSE).
+Kod projektu: licencja **MIT** — pełny tekst w [LICENSE](LICENSE).
 
 Dane (`data/raw/`) nie są częścią repozytorium. Zbiór [ocr-pl-lines](https://huggingface.co/datasets/PiotrSty/ocr-pl-lines)
 jest udostępniony na licencji **MIT** (zgodnie z kartą datasetu), więc publikacja

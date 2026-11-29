@@ -2,7 +2,7 @@
 
 Definicja gotowości D0: 200 próbek siatki t_degr = 20 linii val (deterministyczny
 wybór po seedzie z configs/diffusion.yaml) x 10 poziomów t_frac (t_degr_grid +
-t=0.0 jako odniesienie). Artifacts w runs/d0_grid/ (IGNOROWANE przez git):
+t=0.0 jako odniesienie). Artefakty w runs/d0_grid/ (IGNOROWANE przez git):
 
 - samples/{stem}_t{t_frac}.png — zdegradowane linie (uint8, jak z [0,1]),
 - manifest.jsonl — {line, out, t_frac, seed, sha256}: ten sam (line, t_frac,
@@ -46,12 +46,26 @@ SYNTH_TEXTS = [                                    # jak notebooks/d0_schedule_i
 ]
 
 
+def _load_font(size: int = 22):
+    """DejaVuSans z systemu albo z bundle matplotlib (Linux i Windows).
+
+    Windows nie ma DejaVuSans w katalogu fontów systemowych — matplotlib
+    wozi własną kopię; dopiero w ostateczności default PIL (gubi ogonki
+    w tekstach syntetycznych typu „Zażółć gęślą jaźń")."""
+    try:
+        return ImageFont.truetype("DejaVuSans.ttf", size)
+    except Exception:
+        pass
+    try:
+        font = Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
+        return ImageFont.truetype(str(font), size)
+    except Exception:
+        return ImageFont.load_default()
+
+
 def _synthetic_line(text: str, w: int) -> torch.Tensor:
     """Linia PIL-em -> (1,32,W) [0,1] (jak testy/notebooki, gdy data/raw puste)."""
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 22)
-    except Exception:
-        font = ImageFont.load_default()
+    font = _load_font(22)
     im = Image.new("L", (w, 32), 255)
     ImageDraw.Draw(im).text((6, 2), text, fill=30, font=font)
     arr = np.asarray(im, dtype=np.float32) / 255.0
@@ -110,7 +124,7 @@ def main():
     source = "SYNTETYCZNE (--synthetic)" if args.synthetic \
         else f"{cfg['paths']['raw_val']} (ocr-pl-lines val)"
 
-    # siatka: batch = 1 na próbke (W zmienna per linia — bez paddingu, kontrakt
+    # siatka: batch = 1 na próbkę (W zmienna per linia — bez paddingu, kontrakt
     # sekcji 1); seed per próbka -> manifest odtwarza każdą próbkę niezależnie
     manifest_path = out_dir / "manifest.jsonl"
     rows, cells = [], {}

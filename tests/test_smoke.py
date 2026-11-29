@@ -4,18 +4,22 @@ Uruchomienie: python -m tests.test_smoke    (czytelny wydruk in/out każdego eta
           albo: python -m pytest tests/     (ten sam kod jako cicha bramka)
 
 Zero zależności od data/raw — linia syntetyczna PIL-em (jak w notebookach).
-Mock = MECHANIKA, nie jakość: model dyfuzora to 2 conv-y, trening to 1 krok
-ε-prediction. Ten plik rośnie razem z pipeline: D0 wpięło degrade_g (sekcja 4),
-po D1 podmieniamy MockEps na model/unet.py, po D2 dochodzi restore(), po S2 dewarp().
+MECHANIKA, nie jakość: prawdziwy U-Net (D1, base 32) + SinEmb na JEDNYM kroku
+ε-prediction; bramką jakości jest overfit-check (train_unet.py --overfit).
+Ten plik rośnie razem z pipeline: D0 wpięło degrade_g (sekcja 4), D1 prawdziwy
+model (sekcja 5), po D2 dochodzi restore(), po S2 dewarp().
 """
+from pathlib import Path
+
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image, ImageDraw, ImageFont
 
 from configs.schedule import cosine_schedule, q_sample, t_frac_to_idx
 from data.degrade import degrade_g
+from model.time_embed import SinEmb
+from model.unet import UNet
 
 T = 300
 
@@ -25,41 +29,35 @@ def _p(verbose, *args):
         print(*args)
 
 
+def _load_font(size=22):
+    """DejaVuSans z systemu albo z bundle matplotlib (Windows nie ma go
+    w katalogu fontów systemowych); w ostateczności default PIL."""
+    try:
+        return ImageFont.truetype("DejaVuSans.ttf", size)
+    except Exception:
+        pass
+    try:
+        import matplotlib
+
+        font = Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
+        return ImageFont.truetype(str(font), size)
+    except Exception:
+        return ImageFont.load_default()
+
+
 def _synth_line(text, w=256, h=32):
     """Linia syntetyczna PIL-em -> (1, 1, 32, W) float32 [0,1] (jak notebooki)."""
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 22)
-    except Exception:
-        font = ImageFont.load_default()
+    font = _load_font(22)
     im = Image.new("L", (w, h), 255)
     ImageDraw.Draw(im).text((6, 2), text, fill=30, font=font)
     arr = np.asarray(im, dtype=np.float32) / 255.0
     return torch.from_numpy(arr).unsqueeze(0).unsqueeze(0)
 
 
-class MockEps(nn.Module):
-    """Mock dyfuzora: 2 conv-y, t doklejone jako kanał. To NIE model/unet.py.
-
-    Cel: pokazać mechanikę ε-prediction (dostaje (x_t, t), zwraca ε̂) na 1 kroku.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Conv2d(2, 8, 3, padding=1), nn.SiLU(),
-            nn.Conv2d(8, 1, 3, padding=1),
-        )
-
-    def forward(self, xt, t_frac):        # t_frac: (B,) float [0,1] — ułamek!
-        b = t_frac.view(-1, 1, 1, 1)
-        b = b.expand(-1, 1, xt.shape[2], xt.shape[3])
-        return self.net(torch.cat([xt, b], dim=1))
-
-
 def _flow(verbose):
     stats = {}
     _p(verbose, "=" * 64)
-    _p(verbose, "SMOKE FLOW: harmonogram -> linia -> G -> 1 krok mock-treningu")
+    _p(verbose, "SMOKE FLOW: harmonogram -> linia -> G -> 1 krok treningu (UNet)")
     _p(verbose, "=" * 64)
 
     # -- 1. harmonogram ------------------------------------------------------
@@ -105,21 +103,24 @@ def _flow(verbose):
     stats["deg_shape"] = tuple(deg.shape)
     stats["deg_min"], stats["deg_max"] = float(deg.min()), float(deg.max())
 
-    # -- 5. 1 krok mock-treningu (ε-prediction) -----------------------------
-    torch.manual_seed(42)         # determinizm całego kroku (wagi mocka + eps)
-    model = MockEps()
-    opt = torch.optim.Adam(model.parameters(), lr=1e-3)
-    pred = model(xt, t_idx.float() / (T - 1))              # t jako UŁAMEK do modelu
+    # -- 5. 1 krok treningu (ε-prediction, prawdziwy UNet z D1) --------------
+    torch.manual_seed(42)         # determinizm całego kroku (wagi modelu + eps)
+    model = UNet()                # base 32, 3 piętra — jak w configs/contracts
+    sin_emb = SinEmb()
+    params = [*model.parameters(), *sin_emb.parameters()]
+    opt = torch.optim.AdamW(params, lr=1e-3)
+    pred = model(xt, sin_emb(t_idx.float() / (T - 1)))    # t jako UŁAMEK do modelu
     loss = F.mse_loss(pred, eps)                          # ε̂ vs ε (nie vs x_t!)
     opt.zero_grad()
     loss.backward()
-    grad = sum(p.grad.abs().sum().item()
-               for p in model.parameters() if p.grad is not None)
+    grad = sum(p.grad.abs().sum().item() for p in params if p.grad is not None)
     loss_val = float(loss.detach())
     opt.step()
+    n_params = sum(p.numel() for p in params)
     _p(verbose, "")
-    _p(verbose, "[5] 1 krok mock-treningu: MSE(ε̂, ε) + backward + step")
+    _p(verbose, "[5] 1 krok treningu: UNet+SinEmb, MSE(ε̂, ε) + backward + step")
     _p(verbose, f"    out: loss={loss_val:.4f}  |∇|={grad:.1f}  "
+                f"parametry={n_params / 1e6:.2f}M  "
                 "(loss finite, gradienty niezerowe = mechanika działa)")
     stats["loss"] = loss_val
     stats["grad"] = grad
@@ -129,7 +130,7 @@ def _flow(verbose):
 
 def test_flow_smoke():
     stats = _flow(verbose=False)
-    # kontrakty etapów (docs/contracts.md, sekcje 1-3)
+    # kontrakty etapów (docs/contracts.md: sekcje 1-3 + 5/5a)
     assert stats["x_shape"] == (2, 1, 32, 256)
     assert 0.0 <= stats["x_min"] <= stats["x_max"] <= 1.0
     assert stats["abar_first"] > 0.99 and stats["abar_last"] < 0.01
@@ -140,5 +141,11 @@ def test_flow_smoke():
 
 
 if __name__ == "__main__":
+    # polskie znaki i ᾱ w printach na konsoli Windows (cp1252) — jak w
+    # train_unet.py / make_d0_grid.py; tylko w trybie samodzielnym, pytest
+    # nie drukuje nic (verbose=False), więc go nie dotyczy.
+    import sys
+
+    sys.stdout.reconfigure(encoding="utf-8")
     _flow(verbose=True)
     print("OK — smoke flow przeszedł")
