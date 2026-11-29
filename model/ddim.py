@@ -1,6 +1,6 @@
 """Sampler DDIM — wstecz po harmonogramie: z zaszumionej próbki ku czystej.
 
-Dwa konsumenti:
+Dwaj konsumenci:
 - bramka D1 (train_unet.py --overfit): próby z CZYSTEGO SZUMU (t_start = T−1)
   — model, który się nauczył ε-prediction, ma odtworzyć linie batcha,
 - restore() w D2 (SDEdit): start od t0 < 1 na ZDEGRADOWANEJ linii — ten sam
@@ -38,9 +38,10 @@ def ddim_sample(model, emb_fn, x_start: Tensor, t_start_idx: int,
 
     clamp_x0: x̂0 dociskane do [-1,1] na każdym kroku (jak notebook D1) —
     przy ᾱ→0 x̂0 = (x_t − √(1−ᾱ)·ε̂)/√ᾱ jest hiperczułe na błąd ε̂ (dzielenie
-    przez √ᾱ≈0.003); bez clampu łańcuch schodzi z manifolda obrazka i już
+    przez √ᾱ≈1.6e-4 przy t=T−1; clamp min=1e-4); bez clampu
+    łańcuch schodzi z manifolda obrazka i już
     nie wraca (regeneracja z szumu: MSE 0.39 bez clampu vs 0.12 z clampem;
-    restore t=0.7: 0.0022 z clampem). Kontrakt sekcji 1: wnętrze [-1,1].
+    restore t=0.7: 0.0028 z clampem). Kontrakt sekcji 1: wnętrze [-1,1].
     """
     if not 0 <= t_start_idx < acp.shape[0]:
         raise ValueError(f"t_start_idx poza [0, {acp.shape[0] - 1}]: {t_start_idx}")

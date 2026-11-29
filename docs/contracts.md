@@ -13,7 +13,7 @@ potem; testy z przyszłych kamieni mają `pytest.mark.skip` z powodem.
 - padding zerami z prawej robi **dopiero collate CRNN** — restaurator go nie
   dotyka i nie dodaje paddingu,
 - wnętrze dyfuzora pracuje w **[-1,1]** (`x2 = 2·x − 1`); konwersja [0,1] ↔ [-1,1]
-  wyłącznie na brzegach funkcji, nigdy w środku rurociągu.
+  wyłącznie na brzegach funkcji, nigdy w środku pipeline.
 
 ## 2. Czas (tylko dyfuzor)
 
@@ -22,7 +22,7 @@ potem; testy z przyszłych kamieni mają `pytest.mark.skip` z powodem.
 - zamiana **wyłącznie** przez `t_frac_to_idx(t_frac, T)`,
 - `T = 300, s = 0.008, beta_max = 0.999` — `configs/diffusion.yaml`.
 
-Klasy: `t_frac` do modelu idzie przez embedding (ułamek), do tablic ᾱ jako
+W skrócie: `t_frac` do modelu idzie przez embedding (ułamek), do tablic ᾱ jako
 indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 `test_schedule.py`.
 
@@ -43,15 +43,16 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 
 - `LineDataset(root)` indeksuje `*.png` **posortowane** (deterministyczna
   kolejność); pliki `.txt` są ignorowane (D-tor trenuje bez tekstu) —
-  składnia bez par jest zamierzona,
+  brak par jest zamierzony,
 - `__getitem__` → `{"image": (1,32,W) float32 [0,1],
   "path": str, "width": int}` (dict, nie goły tensor),
 - resize **identyczny** z crnn-ocr: `W = max(1, round(w · 32 / h))`,
   `img.resize((W, 32))` bez jawnego filtra — jak w `crnn-ocr/data/dataset.py`,
 - filtry CRNN (charset, CTC) **nie działają** w loaderze dyfuzora; jeśli пара
   ΔCER ma pasować do ewaluacji CRNN, filtrowanie jest po stronie konsumenta (D3),
-- TODO (D1): `w_bucket` — bucketing po szerokości dla batchy treningowych
-  (padding dopiero w collate CRNN, nie tutaj).
+- bucketing po szerokości (`w_bucket`) — zaimplementowany w `train_unet.py`
+  (`_make_batches`: kubełki W, crop do min W); padding dopiero w collate CRNN,
+  nie tutaj.
 
 ## 5. Degradacje (`data/degrade.py`) — zaimplementowane
 
@@ -70,20 +71,29 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 
 ## 5a. Model dyfuzyjny (`model/`) — zaimplementowany (D1)
 
-- `sinusoidal_embedding(t[B,1] ułamek, dim=128, T=300) -> (B, dim)`:
+- `sinusoidal_embedding(t[B] ułamek, dim=128, T=300) -> (B, dim)`:
   rdzeń = 4·base 32; drabina częstotliwości **geometryczna π..π·T** (nie 2^k·π
   jak notebook — przy half=64 najwyższe freq przerastają float32 i łamią
   „bliskie t → podobne wektory"); `SinEmb`: rdzeń + MLP(128→128→128);
   t do embeddingu **wyłącznie jako ułamek** (sekcja 2),
+- para (sin, cos) = **pełna faza kroku t** — punkt na okręgu; sam cos fazy
+  nie wyznacza (przy t=0 czułość dopiero kwadratowa); wektor ma stałą normę
+  √(dim/2), a sąsiednie kroki są równo odległe — jednolite etykiety
+  „stadium szumu"; czysta funkcja, zero parametrów — wzór zdefiniowany
+  dla dowolnego t (siatka 300 to konwencja, nie limit); t jest
+  **globalne per obrazek** — jeden wektor 128 na linię („ta linia jest
+  zaszumiona do stadium t"), nie per piksel; pozycji w siatce (y,x) dyfuzor
+  nie koduje (to rola konwolucji w U-Net),
 - `UNet(in, out, base=32, levels=3, emb_dim=128)`: GN(8)+SiLU, skipi,
   padding do wielokrotności 2^levels wewnątrz + crop na wyjściu (W dowolna,
   przelotowa — sekcja 1); warunkowanie t = **modulacja** `x·(1+scale)+shift`
-  po GN, przed SiLU, per-blokowa projekcja `Linear(128→2·ch)`; detektor
+  po GN, przed SiLU, per-blokowa projekcja `Linear(128→2·ch)` — jedyne
+  miejsce kontaktu t z pikselami; detektor
   woła bez emb (`emb_dim=0`); ~1M parametrów; wyjście bez aktywacji
   (ε-prediction surowe),
 - `ddim_sample(model, emb_fn, x_start, t_start_idx, acp, steps, eta=0,
   clamp_x0=True)`: deterministyczny (eta=0); **clamp x̂0 do [-1,1]** —
-  bez niego przy ᾱ→0 łańcuch zszwany z manifolda (patrz `docs/d1_gate.md`);
+  bez niego przy ᾱ→0 łańcuch zsunięty z manifolda (patrz `docs/d1_gate.md`);
   używają go bramka D1 (generacja) i `restore()` w D2 (SDEdit od t0),
 - trening (`train_unet.py`): ε-prediction MSE na `q_sample`, wnętrze [-1,1],
   AdamW + EMA (inferencja na EMA), bucketing szerokości (crop do min W,
@@ -114,7 +124,7 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 
 | Kontrakt | Test | Status |
 |---|---|---|
-| harmonogram: kształty, monotonię, ograniczenia β/ᾱ | `test_schedule.py::test_schedule_shapes_and_bounds` | gotowy |
+| harmonogram: kształty, monotoniczność, ograniczenia β/ᾱ | `test_schedule.py::test_schedule_shapes_and_bounds` | gotowy |
 | czas: `t_frac_to_idx` ekstrema i monotonia | `test_schedule.py::test_t_frac_to_idx_extremes` | gotowy |
 | `q_sample`: t=0 trzyma x0 (atol 2e-3) | `test_schedule.py::test_q_sample_at_t_zero_keeps_x0` | gotowy |
 | `q_sample`: t=T-1 zabija sygnał | `test_schedule.py::test_q_sample_at_t_max_kills_signal` | gotowy |

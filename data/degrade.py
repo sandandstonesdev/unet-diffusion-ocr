@@ -79,7 +79,7 @@ def degrade_r(x0_clean: Tensor, kind: RKind, seed=None) -> Tensor:
     noise_gauss   — addytywny szum gaussowski,
     salt_pepper   — pieprz (kropki na tle) + sól (dziury w atramencie),
     bleed_through — prześwit z drugiej strony kartki: odbicie lustrzane
-                    liniki z alfa (ciemny atrament prześwituje jako szarość),
+                    linii z alfa (ciemny atrament prześwituje jako szarość),
     jpeg          — artefakty kompresji (round-trip PIL, losowa jakość),
     contrast      — wyblaknięcie (gamma > 1) / pogrubienie (gamma < 1)
                     atramentu; tło (1.0) zostaje dokładnie 1.0.

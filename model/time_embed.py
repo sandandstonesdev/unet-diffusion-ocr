@@ -6,6 +6,39 @@ para (sin, cos) kręci się z inną prędkością, więc każde t ma unikalny
 „odcisk palca", ale BLISKIE t dają podobne wektory — dzięki temu jeden model
 generalizuje między wszystkimi T=300 krokami zamiast uczyć się każdego z osobna.
 
+Jak to działa u nas (kontrakt sekcji 2: t do modelu wyłącznie jako UŁAMEK
+[0,1], po jednym na linię): wskazówka k kręci się z prędkością ω_k, jej kąt
+to ω_k·t — rośnie od 0 (czysta linia) do ω_k (sam szum). Właściwości
+sprawdzone liczbowo na siatce T=300:
+- wektor ma STAŁĄ normę √64 = 8 dla każdego t (każda para sin²+cos² = 1) —
+  MLP dostaje sygnał o stałej skali; same sinusy miałyby normę fluktuującą z t,
+- para (sin, cos) = PEŁNA faza wskazówki — punkt na okręgu (układ Eulera:
+  sin i cos to rzuty końca wskazówki); dzięki temu WSZYSTKIE 300 kroków ma
+  TEN SAM odstęp od sąsiada (L2 ≈ 6.2, ruch po okręgu ma stałą prędkość),
+  a odległe kroki są daleko — sieć dostaje jednolicie rozstawione etykiety
+  „stadium szumu",
+- czysta funkcja, zero parametrów — wzór nie zna siatki 300: policzy się
+  dla dowolnego t (zmiana T w configu nie rusza architektury; DDIM w D2
+  chodzi po podzbiorze indeksów siatki, nie po wszystkich).
+
+Dlaczego para, a nie samo cos: przy t=0 każdy cos ma zerową pochodną
+(cos(ωt) ≈ 1 − (ωt)²/2 — czułość dopiero kwadratowa; sin niesie część
+liniową, sin(ωt) ≈ ωt), a przesunięcie t o Δ jest obrotem okręgu — liniowo
+policzalne tylko z pary: sin(t+Δ) = sin t·cos(ωΔ) + cos t·sin(ωΔ); z samego
+cos nie do odzyskania. Geometria całości: 64 niezależne okręgi to iloczyn
+kartezjański S¹×…×S¹ (torus) — nie plasterki obok siebie, każdy okrąg
+„niesie w sobie" komplet pozostałych, a kroki t rysują na nim jedną krzywą
+o stałej prędkości.
+
+Skąd konstrukcja: to rdzeń Positional Encoding z Transformerów (te same pary
+sin/cos na drabince prędkości; layout — u nas sklejane połówki
+[sin×64 | cos×64], nie przeplatane współrzędnie jak PE; dla MLP bez
+różnicy). Rola jednak
+odwrotna: PE koduje pozycję PER TOKEN, a nasz t jest GLOBALNY per obrazek —
+embedding mówi „ta cała linia jest zaszumiona do stadium t", nie „ten piksel
+leży w (y,x)"; pozycji w siatce dyfuzor nie koduje (to rola konwolucji
+w U-Net).
+
 Drabina częstotliwości: geometryczna od π do π·T. Notebook D1 miał `2^k·π`
 (k do half−1), ale przy half=64 najwyższe częstotliwości (~2^63·π) tracą
 sens w float32 i łamią własność „bliskie t → podobne wektory" (sąsiednie
@@ -36,10 +69,10 @@ def sinusoidal_embedding(t: Tensor, dim: int = 128, T: int = 300) -> Tensor:
     do embeddingu idzie ułamek, nie indeks).
     """
     if t.dim() != 1:
-        raise ValueError(f"t musi być (B,), dostalem {tuple(t.shape)}")
+        raise ValueError(f"t musi być (B,), dostałem {tuple(t.shape)}")
     half = dim // 2
     if half < 1:
-        raise ValueError(f"dim musi być >= 2, dostalem {dim}")
+        raise ValueError(f"dim musi być >= 2, dostałem {dim}")
     k = torch.arange(half, dtype=t.dtype, device=t.device)
     freq = math.pi * float(T) ** (k / max(half - 1, 1))   # drabina π..π·T
     ang = t[:, None] * freq[None, :]                       # (B, half) fazy

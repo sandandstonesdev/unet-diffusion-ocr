@@ -1,14 +1,20 @@
 """Trening dyfuzyjnego U-Net (D1): ε-prediction, MSE, EMA.
 
 Strata to MSE(ε̂, ε) — model nie uczy się „rysować liter", uczy się odgadywać
-SZUM; zdolność rysowania jest efektem ubocznym. x_t robimy przez q_sample z
-configs/schedule.py (jedno źródło prawdy — to samo, co w data/degrade.py).
+SZUM; zdolność rysowania jest efektem ubocznym. Cały nadzór siedzi w tym,
+że ε wylosowaliśmy SAMI (q_sample jest nasze): prawdziwy szum jest znany,
+więc MSE(ε̂, ε) to idealna etykieta bez żadnych anotacji. x_t robimy przez
+q_sample z configs/schedule.py (jedno źródło prawdy — to samo, co w
+data/degrade.py).
 
 Tryby:
 - --overfit    : BRAMKA D1 — 1 batch linii o podobnej W (bucketing, crop do
-                 min W, bez paddingu), steps z config.train.overfit; loss ma
-                 spaść poniżej loss_target, a DDIM z czystego szumu ma
-                 odtwarzać linie batcha (snapshoty do runs/d1_overfit/),
+                 min W, bez paddingu), steps z config.train.overfit; WARUNKI
+                 przejścia: ε-MSE < loss_target ORAZ roundtrip restore
+                 (q_sample do t0 → DDIM do 0 → MSE vs oryginał) <
+                 restore_target. Generacja z czystego szumu jest tylko
+                 informacyjna (przy overfit na 1 batchu uśrednia mody —
+                 patrz docs/d1_gate.md); snapshoty DDIM → runs/d1_overfit/,
 - (domyślnie)  : pełny trening na data/raw/train, val co val_every,
                  TensorBoard (runs/), checkpointy checkpoints/diffusion/.
 
@@ -77,12 +83,26 @@ class EMA:
         model.load_state_dict(self.shadow)
 
 
+def _load_font(size: int = 22):
+    """DejaVuSans z systemu albo z bundle matplotlib (Linux i Windows).
+
+    Windows nie ma DejaVuSans w katalogu fontów systemowych — matplotlib
+    wozi własną kopię; dopiero w ostateczności default PIL (gubi ogonki
+    w tekstach syntetycznych typu „Zażółć gęślą jaźń")."""
+    try:
+        return ImageFont.truetype("DejaVuSans.ttf", size)
+    except Exception:
+        pass
+    try:
+        font = Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
+        return ImageFont.truetype(str(font), size)
+    except Exception:
+        return ImageFont.load_default()
+
+
 def _synth_line(text: str, w: int) -> torch.Tensor:
     """Linia PIL-em -> (1,32,W) [0,1] (jak testy/notebooki)."""
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 22)
-    except Exception:
-        font = ImageFont.load_default()
+    font = _load_font(22)
     im = Image.new("L", (w, 32), 255)
     ImageDraw.Draw(im).text((6, 2), text, fill=30, font=font)
     return torch.from_numpy(np.asarray(im, dtype=np.float32) / 255.0).unsqueeze(0)
@@ -143,6 +163,9 @@ def _stack_batch(ds, idxs) -> torch.Tensor:
 def _eps_step(model, sin_emb, x0, acp):
     """Jeden krok treningowy: (x_t, t) -> ε̂; loss = MSE(ε̂, ε)."""
     b = x0.shape[0]
+    # t losowane PER LINIA: jedna iteracja pokrywa B punktów krzywej ᾱ naraz
+    # (randint w zakresie [0, T-1] włącznie — po wielu krokach sieć widzi
+    # wszystkie stadia rozmycia, od t=0 (prawie czysta) do t=T-1 (sam szum)).
     t_idx = torch.randint(0, acp.shape[0], (b,), device=x0.device)
     eps = torch.randn(x0.shape, device=x0.device)
     xt = q_sample(x0, t_idx, eps, acp)               # [-1,1] wnętrze dyfuzora

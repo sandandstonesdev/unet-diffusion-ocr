@@ -32,7 +32,7 @@ class LineDataset(Dataset):
     def __init__(self, root: str, w_bucket: int = 0):
         self.root = Path(root)
         self.files = sorted(self.root.glob("*.png"))   # deterministyczna kolejność
-        self.w_bucket = w_bucket      # TODO (D1): bucketing szerokości w treningu
+        self.w_bucket = w_bucket      # nieużywane — bucketing robi train_unet.py
 
     def __len__(self) -> int:
         return len(self.files)

@@ -85,7 +85,7 @@ unet-diffusion-ocr/
 │   ├── __init__.py
 │   ├── detect.py              # strona → maska → DetectedLine (S2)
 │   ├── dewarp.py              # resize H=32, prostowanie, skala [0,1]
-│   └── restore.py              # pętla SDEdit (DDIM od t0 do 0) + brama/skip (D2)
+│   └── restore.py             # pętla SDEdit (DDIM od t0 do 0) + brama/skip (D2)
 │
 ├── metrics.py                 # ΔCER — pary val (zdegradowana) vs val (restaurowana)
 ├── train_detect.py            # trening detektora: maski, BCE+Dice (S1)
@@ -94,11 +94,12 @@ unet-diffusion-ocr/
 ├── infer.py                   # skan → lista naprawionych linii (PNG per linia)
 ├── make_d0_grid.py            # bramka D0: siatka 200 próbek G → runs/d0_grid/ (manifest JSONL + sha256)
 │
-├── runs/                      # logi TensorBoard (IGNOROWANE)
+├── runs/                      # logi TensorBoard + artefakty bramek D0/D1 (IGNOROWANE)
 ├── checkpoints/               # modele (IGNOROWANE): detect/, diffusion/
 ├── data/raw/                  # dane pobierane osobno (IGNOROWANE)
 └── tests/                     # kontrakt→test→status (docs/contracts.md):
-                                 # test_schedule, test_line_dataset, test_contracts
+                               # test_schedule, test_line_dataset, test_contracts,
+                               # test_model, test_smoke
 ```
 
 `data/raw/`, `runs/`, `checkpoints/` ignorowane przez git — dane i artefakty, nie kod.
@@ -146,7 +147,7 @@ def restore(degraded: Tensor, t0: float | None = None) -> Tensor:
 
 ## Dane
 
-Dwa datasety (styl crnn-ocr: trening / ewaluacja / test):
+Dwa zbiory danych (styl crnn-ocr: trening / ewaluacja / test):
 
 | | Dyfuzor (D) | Detektor (S) |
 |---|---|---|
@@ -166,7 +167,7 @@ Uwaga: ehri-pl-lines to ortografia historyczna — przed ΔCER przefiltruj tekst
 charset 84 klas z crnn-ocr. Atrybucja: ehri-pl-lines — EHRI / Archiwum ŻIH, CC-BY 4.0;
 ocr-pl-lines — MIT.
 
-## Setup
+## Instalacja
 
 ```bash
 conda env create -f environment.yml

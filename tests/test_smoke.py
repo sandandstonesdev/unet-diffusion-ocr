@@ -9,6 +9,8 @@ MECHANIKA, nie jakość: prawdziwy U-Net (D1, base 32) + SinEmb na JEDNYM kroku
 Ten plik rośnie razem z pipeline: D0 wpięło degrade_g (sekcja 4), D1 prawdziwy
 model (sekcja 5), po D2 dochodzi restore(), po S2 dewarp().
 """
+from pathlib import Path
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -27,12 +29,25 @@ def _p(verbose, *args):
         print(*args)
 
 
+def _load_font(size=22):
+    """DejaVuSans z systemu albo z bundle matplotlib (Windows nie ma go
+    w katalogu fontów systemowych); w ostateczności default PIL."""
+    try:
+        return ImageFont.truetype("DejaVuSans.ttf", size)
+    except Exception:
+        pass
+    try:
+        import matplotlib
+
+        font = Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
+        return ImageFont.truetype(str(font), size)
+    except Exception:
+        return ImageFont.load_default()
+
+
 def _synth_line(text, w=256, h=32):
     """Linia syntetyczna PIL-em -> (1, 1, 32, W) float32 [0,1] (jak notebooki)."""
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 22)
-    except Exception:
-        font = ImageFont.load_default()
+    font = _load_font(22)
     im = Image.new("L", (w, h), 255)
     ImageDraw.Draw(im).text((6, 2), text, fill=30, font=font)
     arr = np.asarray(im, dtype=np.float32) / 255.0
@@ -115,7 +130,7 @@ def _flow(verbose):
 
 def test_flow_smoke():
     stats = _flow(verbose=False)
-    # kontrakty etapów (docs/contracts.md, sekcje 1-3)
+    # kontrakty etapów (docs/contracts.md: sekcje 1-3 + 5/5a)
     assert stats["x_shape"] == (2, 1, 32, 256)
     assert 0.0 <= stats["x_min"] <= stats["x_max"] <= 1.0
     assert stats["abar_first"] > 0.99 and stats["abar_last"] < 0.01
@@ -126,5 +141,11 @@ def test_flow_smoke():
 
 
 if __name__ == "__main__":
+    # polskie znaki i ᾱ w printach na konsoli Windows (cp1252) — jak w
+    # train_unet.py / make_d0_grid.py; tylko w trybie samodzielnym, pytest
+    # nie drukuje nic (verbose=False), więc go nie dotyczy.
+    import sys
+
+    sys.stdout.reconfigure(encoding="utf-8")
     _flow(verbose=True)
     print("OK — smoke flow przeszedł")
