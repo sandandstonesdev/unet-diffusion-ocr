@@ -191,7 +191,7 @@ mapa 2D, kontrola halucynacji na liniach czystych, test realny na ehri-pl-lines)
 
 ## Licencja
 
-Kod projektu: licencja **MIT** — pełny tekst w [LICENSE](https://github.com/sandandstonesdev/crnn-ocr/blob/main/LICENSE).
+Kod projektu: licencja **MIT** — pełny tekst w [LICENSE](LICENSE).
 
 Dane (`data/raw/`) nie są częścią repozytorium. Zbiór [ocr-pl-lines](https://huggingface.co/datasets/PiotrSty/ocr-pl-lines)
 jest udostępniony na licencji **MIT** (zgodnie z kartą datasetu), więc publikacja
