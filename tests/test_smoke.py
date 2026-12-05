@@ -3,11 +3,12 @@
 Uruchomienie: python -m tests.test_smoke    (czytelny wydruk in/out każdego etapu)
           albo: python -m pytest tests/     (ten sam kod jako cicha bramka)
 
-Zero zależności od data/raw — linia syntetyczna PIL-em (jak w notebookach).
-MECHANIKA, nie jakość: prawdziwy U-Net (D1, base 32) + SinEmb na JEDNYM kroku
-ε-prediction; bramką jakości jest overfit-check (train_unet.py --overfit).
+Zero zależności od data/raw i od checkpoints/ — linia syntetyczna PIL-em,
+model trenowany w locie na JEDNYM kroku. MECHANIKA, nie jakość: jakość
+mierzą bramki (train_unet.py --overfit, make_d2_sheet.py, evaluate.py).
 Ten plik rośnie razem z pipeline: D0 wpięło degrade_g (sekcja 4), D1 prawdziwy
-model (sekcja 5), po D2 dochodzi restore(), po S2 dewarp().
+model (sekcja 5), D2 restore (sekcja 6), D3 opcjonalny OCR (sekcja 7 — bez
+../crnn-ocr po prostu się pomija); po S2 dojdzie dewarp.
 """
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from configs.schedule import cosine_schedule, q_sample, t_frac_to_idx
 from data.degrade import degrade_g
 from model.time_embed import SinEmb
 from model.unet import UNet
+from pipeline.restore import Restorer
 
 T = 300
 
@@ -57,7 +59,8 @@ def _synth_line(text, w=256, h=32):
 def _flow(verbose):
     stats = {}
     _p(verbose, "=" * 64)
-    _p(verbose, "SMOKE FLOW: harmonogram -> linia -> G -> 1 krok treningu (UNet)")
+    _p(verbose, "SMOKE FLOW: harmonogram -> linia -> G -> 1 krok treningu "
+                "-> restore -> (OCR)")
     _p(verbose, "=" * 64)
 
     # -- 1. harmonogram ------------------------------------------------------
@@ -124,6 +127,51 @@ def _flow(verbose):
                 "(loss finite, gradienty niezerowe = mechanika działa)")
     stats["loss"] = loss_val
     stats["grad"] = grad
+
+    # -- 6. restore (D2): SDEdit na mini-checkpoincie ------------------------
+    # ckpt budowany z modelu po JEDNYM kroku: restore ma tu pokazać mechanikę
+    # (brama skip, przelotowość, determinizm), nie jakość
+    ckpt = {"model": model.state_dict(),
+            "ema": {k: v.detach().clone() for k, v in model.state_dict().items()},
+            "sin_emb": sin_emb.state_dict(), "step": 1, "val_loss": loss_val,
+            "config": {"T": T, "s": 0.008, "beta_max": 0.999}}
+    restorer = Restorer(ckpt, ddim_steps=5, seed=42, device="cpu")
+    line = deg[0]                                    # (1, 32, W) [0,1] z [4]
+    out_skip = restorer.restore(line, None)          # brama: t0=None -> skip
+    out_res = restorer.restore(line, 0.5, seed=42, line_id="smoke")
+    out_again = restorer.restore(line, 0.5, seed=42, line_id="smoke")
+    stats["restore_skip_identical"] = bool(torch.equal(out_skip, line))
+    stats["restore_shape"] = tuple(out_res.shape)
+    stats["restore_min"] = float(out_res.min())
+    stats["restore_max"] = float(out_res.max())
+    stats["restore_deterministic"] = bool(torch.equal(out_res, out_again))
+    _p(verbose, "")
+    _p(verbose, "[6] restore (D2): mini-ckpt z modelu po 1 kroku, t0=0.5")
+    _p(verbose, f"    skip (t0=None): przelot identyczny = "
+                f"{stats['restore_skip_identical']}")
+    _p(verbose, f"    out: kształt={stats['restore_shape']}  "
+                f"zakres=[{stats['restore_min']:.2f}, {stats['restore_max']:.2f}]  "
+                f"powtarzalny (ten sam seed) = {stats['restore_deterministic']}")
+
+    # -- 7. OCR (D3, opcjonalnie): ten sam CRNN co w produkcji --------------
+    crnn_ckpt = (Path(__file__).resolve().parents[2] / "crnn-ocr"
+                 / "checkpoints" / "best.pt")
+    if crnn_ckpt.is_file():
+        from pipeline.ocr_bridge import OCRReader
+
+        text = OCRReader(device="cpu").read(out_res)
+        stats["ocr_available"] = True
+        stats["ocr_text"] = text
+        _p(verbose, "")
+        _p(verbose, "[7] OCR (D3): CRNN z ../crnn-ocr czyta wynik restore")
+        _p(verbose, f"    out: {text!r}")
+        _p(verbose, "    (tekst bez sensu = model po 1 kroku treningu; "
+                    "chodzi o mechanikę mostka, nie jakość)")
+    else:
+        stats["ocr_available"] = False
+        _p(verbose, "")
+        _p(verbose, "[7] OCR (D3): pomijam — brak ../crnn-ocr/checkpoints/best.pt")
+
     _p(verbose, "")
     return stats
 
@@ -138,6 +186,12 @@ def test_flow_smoke():
     assert 0.0 <= stats["deg_min"] <= stats["deg_max"] <= 1.0
     assert np.isfinite(stats["loss"]) and stats["loss"] > 0
     assert stats["grad"] > 0
+    # D2: mechanika restore (jakość to bramki make_d2_sheet / evaluate)
+    assert stats["restore_skip_identical"]                 # brama skip
+    assert stats["restore_shape"] == (1, 32, 256)          # przelotowość
+    assert 0.0 <= stats["restore_min"] <= stats["restore_max"] <= 1.0
+    assert stats["restore_deterministic"]                  # seed per line_id
+    # D3: OCR jest opcjonalny — smoke zielony też bez crnn-ocr
 
 
 if __name__ == "__main__":
