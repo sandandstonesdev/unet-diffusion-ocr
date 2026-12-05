@@ -59,15 +59,17 @@ def test_degrade_r_contract():
     assert torch.all(out[page >= 1.0] == 1.0)
 
 
-@pytest.mark.skip(reason="D2: restore — implementacja w pipeline/restore.py")
-def test_restore_passthrough_contract():
+def test_restore_passthrough_contract(mini_ckpt_path):
     from pipeline.restore import restore
 
-    x = torch.rand(1, 1, 32, 128)                               # zdegradowana [0,1]
-    out = restore(x, t0=0.3)
-    assert out.shape == x.shape                                  # ta sama W
+    x = torch.rand(1, 32, 100)                               # zdegradowana [0,1]
+    out = restore(x, t0=0.3, ckpt=mini_ckpt_path, ddim_steps=10, seed=1)
+    assert out.shape == x.shape                              # ta sama W
     assert out.dtype == x.dtype
     assert 0.0 <= float(out.min()) <= float(out.max()) <= 1.0   # powrót do [0,1]
+    # brama skip: t0=None -> przelot bajtowo identyczny (kontrakt sekcji 6)
+    assert torch.equal(restore(x, t0=None, ckpt=mini_ckpt_path,
+                               ddim_steps=10, seed=1), x)
 
 
 @pytest.mark.skip(reason="S2: dewarp — implementacja w pipeline/dewarp.py")
