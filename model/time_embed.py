@@ -1,58 +1,31 @@
-"""Sinusoidalny embedding czasu t — warunkowanie używane tylko przez dyfuzora
-(D-tor). Detektor (S-tor) działa bez niego.
+"""Sinusoidalny embedding czasu t — warunkowanie tylko dyfuzora (D-tor).
 
-Intuicja (notatka wzorcowa D1): embedding to zegar z 64 wskazówkami — każda
-para (sin, cos) kręci się z inną prędkością, więc każde t ma unikalny
-„odcisk palca", ale BLISKIE t dają podobne wektory — dzięki temu jeden model
-generalizuje między wszystkimi T=300 krokami zamiast uczyć się każdego z osobna.
+Idea: embedding to zegar z 64 wskazówkami — paramom sin/cos rośnie prędkość,
+więc każde t ma unikalny „odcisk palca", ale BLISKIE t dają podobne wektory.
+Dzięki temu jeden model obsługuje wszystkie kroki harmonogramu zamiast
+uczyć się każdego z osobna.
 
-Jak to działa u nas (kontrakt sekcji 2: t do modelu wyłącznie jako UŁAMEK
-[0,1], po jednym na linię): wskazówka k kręci się z prędkością ω_k, jej kąt
-to ω_k·t — rośnie od 0 (czysta linia) do ω_k (sam szum). Właściwości
-sprawdzone liczbowo na siatce T=300:
+Właściwości (sprawdzone w tests/test_model.py):
 - wektor ma STAŁĄ normę √64 = 8 dla każdego t (każda para sin²+cos² = 1) —
-  MLP dostaje sygnał o stałej skali; same sinusy miałyby normę fluktuującą z t,
-- para (sin, cos) = PEŁNA faza wskazówki — punkt na okręgu (układ Eulera:
-  sin i cos to rzuty końca wskazówki); dzięki temu WSZYSTKIE 300 kroków ma
-  TEN SAM odstęp od sąsiada (L2 ≈ 6.2, ruch po okręgu ma stałą prędkość),
-  a odległe kroki są daleko — sieć dostaje jednolicie rozstawione etykiety
-  „stadium szumu",
-- czysta funkcja, zero parametrów — wzór nie zna siatki 300: policzy się
-  dla dowolnego t (zmiana T w configu nie rusza architektury; DDIM w D2
-  chodzi po podzbiorze indeksów siatki, nie po wszystkich).
+  MLP dostaje sygnał o stałej skali; same sinusy miałyby normę fluktuującą,
+- para (sin, cos) = PEŁNA faza wskazówki (punkt na okręgu) — sąsiednie
+  kroki są od siebie RÓWNO odległe, odległe są daleko: jednolicie
+  rozstawione etykiety „stadium szumu"; same cos przy t=0 jest ślepe
+  (czułość dopiero kwadratowa), sin niesie część liniową,
+- czysta funkcja, zero parametrów — policzy się dla dowolnego t (siatka
+  300 to konwencja, nie limit; DDIM w D2 chodzi po podzbiorze kroków).
 
-Dlaczego para, a nie samo cos: przy t=0 każdy cos ma zerową pochodną
-(cos(ωt) ≈ 1 − (ωt)²/2 — czułość dopiero kwadratowa; sin niesie część
-liniową, sin(ωt) ≈ ωt), a przesunięcie t o Δ jest obrotem okręgu — liniowo
-policzalne tylko z pary: sin(t+Δ) = sin t·cos(ωΔ) + cos t·sin(ωΔ); z samego
-cos nie do odzyskania. Geometria całości: 64 niezależne okręgi to iloczyn
-kartezjański S¹×…×S¹ (torus) — nie plasterki obok siebie, każdy okrąg
-„niesie w sobie" komplet pozostałych, a kroki t rysują na nim jedną krzywą
-o stałej prędkości.
+Kontrakty (docs/contracts.md, sekcje 2 i 5a):
+- t do embeddingu idzie WYŁĄCZNIE jako ułamek [0,1] — nigdy indeks,
+- t jest globalne per obrazek: jeden wektor na linię („ta linia jest
+  zaszumiona do stadium t"), nie per piksel — pozycję w siatce kodują
+  konwolucje U-Netu (to odwrotność PE z Transformerów, który koduje
+  pozycję per token; my tylko stadium szumu),
+- rdzeń: dim=128 = 4·base 32; layout to sklejane połówki [sin×64 | cos×64].
 
-Skąd konstrukcja: to rdzeń Positional Encoding z Transformerów (te same pary
-sin/cos na drabince prędkości; layout — u nas sklejane połówki
-[sin×64 | cos×64], nie przeplatane współrzędnie jak PE; dla MLP bez
-różnicy). Rola jednak
-odwrotna: PE koduje pozycję PER TOKEN, a nasz t jest GLOBALNY per obrazek —
-embedding mówi „ta cała linia jest zaszumiona do stadium t", nie „ten piksel
-leży w (y,x)"; pozycji w siatce dyfuzor nie koduje (to rola konwolucji
-w U-Net).
-
-Drabina częstotliwości: geometryczna od π do π·T. Notebook D1 miał `2^k·π`
-(k do half−1), ale przy half=64 najwyższe częstotliwości (~2^63·π) tracą
-sens w float32 i łamią własność „bliskie t → podobne wektory" (sąsiednie
-poziomy szumu dostałyby ortogonalne wektory). Zakres π·T dobrany tak, by
-sąsiednie kroki harmonogramu (Δt = 1/(T−1) ≈ 0.0033) różniły się fazą
-najwyższej wskazówki o ~π — rozróżnialne, bez aliasingu.
-
-Kontrakty (docs/contracts.md, sekcja 5a; testy: tests/test_model.py):
-- t do embeddingu idzie jako UŁAMEK [0,1] — nigdy indeks (sekcja 2),
-- rdzeń: dim=128 = 4·base 32 (margines zgodny z base 32),
-- determinizm: czysta funkcja, brak stanu losowego.
-
-Uwaga: raise w stubie siedział W FUNKCJI, nie na poziomie modułu — moduł
-importuje się gładko; po implementacji podnoszenie niepotrzebne.
+Drabina częstotliwości: geometryczna od π do π·T. Wersja notebookowa 2^k·π
+przy half=64 wychodziła poza dokładność float32 (najwyższa ~2^63·π) i
+łamała własność „bliskie t → podobne wektory".
 """
 
 import math

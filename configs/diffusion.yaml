@@ -30,4 +30,14 @@ train:                          # D1: pętla ε-prediction (train_unet.py)
     restore_t0: 0.7            # bramka właściwa: roundtrip q_sample(t0) -> DDIM -> 0
     restore_target: 0.01       # MSE vs oryginał w [0,1] — to przypadek użycia D2
 checkpoint: checkpoints/diffusion
+restore:                          # D2: SDEdit (pipeline/restore.py) — czysta inferencja
+  ckpt: checkpoints/diffusion/overfit.pt   # po pełnym treningu: diffusion_best.pt
+  ddim_steps: 50                  # kroków DDIM od t0 do 0
+  t0_grid: [0.2, 0.3, 0.5, 0.7]  # bramka D2 + mapa ΔCER w D3
+  seed: 42                        # baza seeda epsilona (per linia: derive_seed)
+d3:                               # ΔCER (evaluate.py) — mostek do crnn-ocr
+  crnn_repo: ../crnn-ocr          # repo CRNN sklonowane OBOK (poza tym repo)
+  crnn_ckpt: checkpoints/best.pt  # względem crnn_repo
+  t_degr_grid: [0.3, 0.5, 0.7]    # podzbiór diffusion.t_degr_grid (koszt ewaluacji)
+  out: runs/d3_cer                # summary.json + manifest.jsonl + heatmap.png
 

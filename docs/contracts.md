@@ -100,22 +100,57 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
   bez paddingu); bramka D1: overfit 1 batchu (ε-MSE < 0.02) + roundtrip
   restore t0=0.7 (MSE < 0.01); wpis: `docs/d1_gate.md`.
 
-## 6. Mostek S → D (`pipeline/`) — kontrakt, implementacja: S0–S2 / D2
+## 6. Mostek S → D (`pipeline/`) — restore zaimplementowany (D2); S0–S2 czekają
 
 - `DetectedLine`: **surowy wycinek strony** (uint8; splitter nie skaluje i nie
   normalizuje), bbox w przestrzeni strony, `baselines=(x_start, x_end)`,
   score 0–1, `truncated` = linia dotyka brzegu,
 - `dewarp(DetectedLine) → (1,32,W) float32 [0,1]` — **właściciel konwencji**
   sekcji 1; wzór resize jak loader,
-- `restore(x[0,1], t0) → (1,32,W) [0,1]` — przelotowy: ta sama W, ta sama
-  geometria baseline (przesunięcie środka ciężaru < 1 px),
+- `restore(x[0,1], t0) → (1,32,W) [0,1]` — **zaimplementowany (D2,
+  `pipeline/restore.py`)**: przelotowy — ta sama W, ta sama geometria
+  baseline (przesunięcie środka ciężaru < 1 px); SDEdit: `q_sample` do t0
+  → DDIM (eta=0) do 0. Szczegóły kontraktowe:
+  - wejście **wyłącznie** `(1, 32, W)` float32 [0,1]; 4 osie → ValueError
+    (nie cichy squeeze — batch jest rolą collate CRNN),
+  - **brama/skip**: `t0` w {None, <= 0} → przelot bajtowo identyczny
+    (`x.clone()`), dyfuzor nie ruszony; decyzja skip/restore należy do
+    callera (jawne `t0`), kryteria confidence CRNN są poza modułem,
+  - klasa `Restorer` (ładowana raz, wołana wielokrotnie) + cienka funkcja
+    modułowa `restore()` (sygnatura z README; instancje cache'owane po
+    (ckpt, ddim_steps, device)),
+  - harmonogram z `ckpt["config"]` (T, s, beta_max), nie z bieżącego yaml;
+    inferencja na wagach **ema** (nigdy "model"), eval + no_grad,
+  - **polityka seeda epsilona**: `derive_seed(base, line_id) =
+    sha256("{base}:{line_id}") % 2^31` — determinizm per linia niezależny
+    od kolejności wołań (pod pętlę ΔCER i integrację OCR_engine);
+    config: sekcja `restore` (`ckpt`, `ddim_steps`, `t0_grid`, `seed`),
 - `splitter_fallback` zwraca `DetectedLine` jak detekcja — dewarp i restore
   testowalne bez wytrenowanego toru S.
+
+## 6a. Mostek D → CRNN (`pipeline/ocr_bridge.py`) — zaimplementowany (D3)
+
+- zależność zewnętrzna: `../crnn-ocr` z `checkpoints/best.pt` (config:
+  sekcja `d3`); **zero kopiowanej logiki CRNN** — import z crnn-ocr:
+  `build_model_from_ckpt`, `charset_from_ckpt` (predict.py),
+  `greedy_decode` (decoding/greedy.py), `cer` (metrics.py, rapidfuzz),
+- pułapka importu: oba repo mają pakiety `data`/`model` — import crnn-ocr
+  idzie z tymczasową podmianą `sys.modules`/`sys.path` (moduły crnn-ocr
+  widzą swoje pakiety podczas ładowania, nasze wracają po nim),
+- `OCRReader.read(line: (1,32,W) float32 [0,1]) -> str`: unsqueeze do
+  (1,1,32,W) → CRNN → logits.cpu() → greedy CTC; walidacja kształtu jak
+  `check_line` w restore (4 osie → ValueError); eval + no_grad; metadane
+  ckpt (epoch, val, itos) w atrybutach,
+- `cer(ref, hyp)`: jedno źródło definicji — `crnn-ocr/metrics.py`,
+- ewaluacja ΔCER: `evaluate.py` (bramka D3) — konsumuje `Restorer`,
+  `OCRReader` i referencje NFC z filtrem alfabetu; wpis: `docs/d3_cer.md`.
 
 ## 7. Środowisko i uruchomienia
 
 - środowisko: `environment.yml` (torch, numpy, pillow, pyyaml, pytest, ruff,
-  matplotlib),
+  matplotlib); mostek D3 (`pipeline/ocr_bridge.py`, `evaluate.py`) wymaga
+  dodatkowo rapidfuzz i torchvision (środowisko crnn-ocr) — testy CRNN
+  są skip, gdy brak `../crnn-ocr/checkpoints/best.pt`,
 - testy: `python -m pytest tests/` (projektowe) — sanity:
   `python -m tests.test_contracts`,
 - lint: `ruff check .` (konfiguracja `ruff.toml` jak w crnn-ocr).
@@ -133,11 +168,16 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 | `q_sample`: determinizm z generatorem | `test_schedule.py::test_q_sample_determinism_with_seed` | gotowy |
 | loader: kształt/dtype/zakres/sortowanie/wzór resize | `test_line_dataset.py` (wszystkie) | gotowy |
 | styk dataset→dyfuzor spełnia sekcję 1 | `test_contracts.py::test_styk_dataset_dyfuzor` | gotowy |
-| flow end-to-end (mock, 1 krok treningu) | `test_smoke.py::test_flow_smoke` | gotowy — rośnie z pipeline: D0 degrade_g wpięty, D1 realny model, D2 restore, S2 dewarp |
+| flow end-to-end (mock, 1 krok treningu) | `test_smoke.py::test_flow_smoke` | gotowy — rośnie z pipeline: D0 degrade_g, D1 realny model, D2 restore (skip/przelotowość/determinizm), D3 opcjonalny OCR; S2 dewarp dojdzie |
+| warstwa zapisu artefaktów: PNG (W, 32) uint8, sha256, determinizm bajtowy | `test_smoke_artifacts.py::test_smoke_artifacts` | gotowy (pytest: tmp_path; `python -m`: runs/smoke_flow/) |
+| realny flow: restore na linii val z overfit.pt obniża MSE; determinizm; brama skip | `test_real_flow.py` (3 testy) | gotowy (skip bez data/raw/val albo ckpt; pytest bez plików, `python -m`: grafika do runs/real_flow/) |
 | degrade_g: [0,1], W, determinizm | `test_contracts.py::test_degrade_g_contract` | gotowy |
 | degrade_r: [0,1], W, determinizm, kontrast tylko atrament | `test_contracts.py::test_degrade_r_contract` | gotowy |
 | embedding: kształty (B,128), determinizm, bliskie t podobne | `test_model.py::test_sinusoidal_embedding_*` | gotowy |
 | UNet: forward dummy (1,1,32,W), W przelotowa, modulacja t, <5M param | `test_model.py::test_unet_*` | gotowy |
 | DDIM eta=0: kształty, determinizm, clamp x̂0 | `test_model.py::test_ddim_shapes_and_determinism` | gotowy |
 | dewarp: właściciel konwencji [0,1]/H=32 | `test_contracts.py::test_dewarp_contract` | skip → S2 |
-| restore: przelotowość geometrii | `test_contracts.py::test_restore_passthrough_contract` | skip → D2 |
+| restore: przelotowość geometrii + brama skip | `test_contracts.py::test_restore_passthrough_contract` | gotowy |
+| restore: determinizm (seed per linia, kolejność wołań), walidacja wejścia/ckpt | `test_restore.py` (wszystkie) | gotowy |
+| mostek CRNN: read (1,32,W) → str, cer z crnn-ocr | `test_d3.py::test_ocr_reader_read`, `test_d3.py::test_cer_from_crnn` | gotowy (skip bez crnn-ocr) |
+| D3: referencje NFC + strip, filtr alfabetu itos | `test_d3.py::test_read_reference_*`, `test_d3.py::test_passes_alphabet` | gotowy |
