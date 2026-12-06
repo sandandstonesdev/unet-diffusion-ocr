@@ -98,13 +98,48 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 - trening (`train_unet.py`): ε-prediction MSE na `q_sample`, wnętrze [-1,1],
   AdamW + EMA (inferencja na EMA), bucketing szerokości (crop do min W,
   bez paddingu); bramka D1: overfit 1 batchu (ε-MSE < 0.02) + roundtrip
-  restore t0=0.7 (MSE < 0.01); wpis: `docs/d1_gate.md`.
+  restore t0=0.7 (MSE < 0.01); wpis: `docs/d1_gate.md`,
+- **detektor (S1, `train_detect.py`)** — zaimplementowany: TEN SAM UNet
+  wołany bez warunkowania (`emb_dim=0`, `emb=None`, zero projekcji
+  embeddingu t), sigmoid dokłada sobie detektor; loss BCEWithLogits + Dice
+  per-sample (baseline ~3–4% pikseli strony — bez Dice sieć przewiduje
+  wszędzie 0); EMA jak tor D, walidacja i inferencja na EMA; TRAIN on-the-fly
+  (render per step) + VAL pre-render (20 stron, seed 1000); ckpt jak D1:
+  `{"model", "ema", "step", "val_loss", "config"}`, osobny katalog
+  `checkpoints/detect/`; bramka S1: overfit 2 stron val, val(EMA) < 0.15
+  (wpis: `docs/s_gate.md`).
 
-## 6. Mostek S → D (`pipeline/`) — restore zaimplementowany (D2); S0–S2 czekają
+## 6. Mostek S → D (`pipeline/`) — zaimplementowany (S0–S3 + restore D2)
 
 - `DetectedLine`: **surowy wycinek strony** (uint8; splitter nie skaluje i nie
   normalizuje), bbox w przestrzeni strony, `baselines=(x_start, x_end)`,
   score 0–1, `truncated` = linia dotyka brzegu,
+- **renderer (`data/renderer.py`, S0)** — zaimplementowany: strony syntetyczne
+  768×576, margin 40, slot 40–52 px (pitch między liniami), max 16 linii;
+  linie (1,32,W) [0,1]
+  wklejane 1:1 bez skalowania; rotacja ±2° przez `F.grid_sample` (CPU);
+  maska GT = baseline per piksel rysowany PO rotacji z transformowanych
+  końców (spójny z manifestem co do piksela); manifest: `baselines`,
+  `baseline_y=(y_lewa,y_prawa)`, `bbox`, `truncated`; determinizm per
+  `(seed, page_idx)`; stałe `BAND_ABOVE=26`/`BAND_BELOW=6` (jedno źródło
+  geometrii pasma dla S2/S3); parametry: `configs/diffusion.yaml::detect`
+  (jedno źródło prawdy, zero hardkodów); bramka: `make_s0_sheet.py`
+  (wpis: `docs/s_gate.md`),
+- **detect_lines (`pipeline/detect.py`, S2)** — zaimplementowany, postprocessing
+  v0: threshold ≥ score_min → connected components (BFS, czysty python,
+  8-sąsiedztwo) → odrzut <4 pikseli i szerokości < min_len_px → wycinek =
+  pasmo `[min_y−BAND_ABOVE, max_y+BAND_BELOW)` clamp do strony, min 8 px;
+  `image` = SUROWY wycinek uint8 (`page[top:bot, x0:x1+1]`, `.copy()`),
+  `baselines=(x0, x1)` w przestrzeni strony, score = mean(prob w komponencie),
+  truncated = dotyka krawędzi; sortowanie po (y, x) = kolejność czytania,
+- **dewarp (`pipeline/dewarp.py`, S3)** — zaimplementowany, model-free
+  (baseline z atramentu wycinka, nie z detekcji): per kolumna najniższy
+  ciemny piksel (<200 uint8) → robust prosta (polyfit + odrzut residuów
+  > max(3, percentyl 90) + refit; <4 kolumny z atramentem → fallback środek
+  wycinka) → prostowanie przy |kąt| ≥ 0.05° (PIL BILINEAR, fillcolor=255)
+  → pasmo `[y_mid−26, y_mid+6]` clamp → degenerat (<4 px) → środek, wys. 32
+  → resize do H=32 WZOREM LOADERA (`W = max(4, round(w·32/h))`) → /255
+  → `(1, 32, W)` float32 [0,1]; wejście nie-uint8 → TypeError,
 - `dewarp(DetectedLine) → (1,32,W) float32 [0,1]` — **właściciel konwencji**
   sekcji 1; wzór resize jak loader,
 - `restore(x[0,1], t0) → (1,32,W) [0,1]` — **zaimplementowany (D2,
@@ -124,9 +159,7 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
   - **polityka seeda epsilona**: `derive_seed(base, line_id) =
     sha256("{base}:{line_id}") % 2^31` — determinizm per linia niezależny
     od kolejności wołań (pod pętlę ΔCER i integrację OCR_engine);
-    config: sekcja `restore` (`ckpt`, `ddim_steps`, `t0_grid`, `seed`),
-- `splitter_fallback` zwraca `DetectedLine` jak detekcja — dewarp i restore
-  testowalne bez wytrenowanego toru S.
+    config: sekcja `restore` (`ckpt`, `ddim_steps`, `t0_grid`, `seed`).
 
 ## 6a. Mostek D → CRNN (`pipeline/ocr_bridge.py`) — zaimplementowany (D3)
 
@@ -168,7 +201,7 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 | `q_sample`: determinizm z generatorem | `test_schedule.py::test_q_sample_determinism_with_seed` | gotowy |
 | loader: kształt/dtype/zakres/sortowanie/wzór resize | `test_line_dataset.py` (wszystkie) | gotowy |
 | styk dataset→dyfuzor spełnia sekcję 1 | `test_contracts.py::test_styk_dataset_dyfuzor` | gotowy |
-| flow end-to-end (mock, 1 krok treningu) | `test_smoke.py::test_flow_smoke` | gotowy — rośnie z pipeline: D0 degrade_g, D1 realny model, D2 restore (skip/przelotowość/determinizm), D3 opcjonalny OCR; S2 dewarp dojdzie |
+| flow end-to-end (mock, 1 krok treningu) | `test_smoke.py::test_flow_smoke` | gotowy — rośnie z pipeline: D0 degrade_g, D1 realny model, D2 restore (skip/przelotowość/determinizm), D3 opcjonalny OCR; tor S (renderer/dewarp) testuje `test_s.py` |
 | warstwa zapisu artefaktów: PNG (W, 32) uint8, sha256, determinizm bajtowy | `test_smoke_artifacts.py::test_smoke_artifacts` | gotowy (pytest: tmp_path; `python -m`: runs/smoke_flow/) |
 | realny flow: restore na linii val z overfit.pt obniża MSE; determinizm; brama skip | `test_real_flow.py` (3 testy) | gotowy (skip bez data/raw/val albo ckpt; pytest bez plików, `python -m`: grafika do runs/real_flow/) |
 | degrade_g: [0,1], W, determinizm | `test_contracts.py::test_degrade_g_contract` | gotowy |
@@ -176,7 +209,18 @@ indeks. Pomylenie tych dwóch to klasyczny bug dyfuzora — testowane w
 | embedding: kształty (B,128), determinizm, bliskie t podobne | `test_model.py::test_sinusoidal_embedding_*` | gotowy |
 | UNet: forward dummy (1,1,32,W), W przelotowa, modulacja t, <5M param | `test_model.py::test_unet_*` | gotowy |
 | DDIM eta=0: kształty, determinizm, clamp x̂0 | `test_model.py::test_ddim_shapes_and_determinism` | gotowy |
-| dewarp: właściciel konwencji [0,1]/H=32 | `test_contracts.py::test_dewarp_contract` | skip → S2 |
+| dewarp: właściciel konwencji [0,1]/H=32 | `test_contracts.py::test_dewarp_contract` | gotowy (S3) |
+| renderer: kształty/zakresy, binarność maski | `test_s.py::test_render_page_shapes_and_ranges` | gotowy (S0) |
+| renderer: determinizm per (seed, page_idx) | `test_s.py::test_render_page_determinism` | gotowy (S0) |
+| renderer: spójność rotacji (maska/manifest/atrament, ±2°) | `test_s.py::test_render_rotation_consistency` | gotowy (S0) |
+| loss_detect: idealna predykcja, pusta predykcja, niezgodne kształty | `test_s.py::test_loss_detect_*` | gotowy (S1) |
+| detect_proba: (1,H,W) → (H,W) [0,1], walidacja 3 osi | `test_s.py::test_detect_proba_contract` | gotowy (S1) |
+| splitter: pochylona kreska → 1 DetectedLine uint8, filtry, TypeError na float | `test_s.py::test_detect_lines_*` | gotowy (S2) |
+| dewarp: prostowanie pasa ~2.5° (std ≤ 2.5), TypeError na nie-uint8 | `test_s.py::test_dewarp_*` | gotowy (S3) |
+| S2→S3: strona z renderera → detect_lines → dewarp → (1,32,W) [0,1] | `test_s.py::test_s2_s3_integration_renderer_to_line` | gotowy (integracja) |
+| flow S end-to-end (mock, detektor po 1 kroku, idealna p z GT) | `test_s_smoke.py::test_s_flow_smoke` | gotowy (mechanika; raport: `python -m tests.test_s_smoke`) |
+| warstwa zapisu artefaktów S: PNG-i (strona/maska/overlay/linie H=32), sha256, determinizm bajtowy | `test_s_smoke_artifacts.py::test_s_smoke_artifacts` | gotowy (pytest: tmp_path; `python -m`: runs/s_smoke_flow/) |
+| realny flow S: strona val + overfit.pt, pokrycie GT >= 80%, kontrakt dewarpu, determinizm | `test_s_real_flow.py` (3 testy) | gotowy (skip bez data/raw/val albo ckpt; `python -m`: grafika do runs/s_real_flow/) |
 | restore: przelotowość geometrii + brama skip | `test_contracts.py::test_restore_passthrough_contract` | gotowy |
 | restore: determinizm (seed per linia, kolejność wołań), walidacja wejścia/ckpt | `test_restore.py` (wszystkie) | gotowy |
 | mostek CRNN: read (1,32,W) → str, cer z crnn-ocr | `test_d3.py::test_ocr_reader_read`, `test_d3.py::test_cer_from_crnn` | gotowy (skip bez crnn-ocr) |

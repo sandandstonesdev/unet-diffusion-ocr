@@ -35,8 +35,13 @@ G/R (`data/degrade.py`) + **bramka D0 spełniona** (`make_d0_grid.py`, wpis:
 + **D2 zaimplementowane** (pętla SDEdit `pipeline/restore.py`, bramka
 `make_d2_sheet.py`, wpis: `docs/d2_restore.md`)
 + **D3 zaimplementowane** (ΔCER: `pipeline/ocr_bridge.py` + `evaluate.py`,
-wpis: `docs/d3_cer.md` — raport na CRNN z crnn-ocr). W trakcie: pełny trening
-dyfuzora (checkpoint produkcyjny do `restore`). Planowane: detekcja (S0–S2).
+wpis: `docs/d3_cer.md` — raport na CRNN z crnn-ocr)
++ **tor S zaimplementowany (S0–S3)**: renderer stron + maski GT
+(`data/renderer.py`, bramka `make_s0_sheet.py`), trening detektora
+(`train_detect.py`, bramka `--overfit`), splitter `detect_lines` + dewarp
+(`pipeline/detect.py`, `pipeline/dewarp.py`; wpis: `docs/s_gate.md`).
+W trakcie: pełny trening dyfuzora i detektora (checkpointy produkcyjne do
+`restore` / `infer`).
 
 Dwa osobne modele, trenowane niezależnie (wspólna tylko klasa sieci `model/unet.py`):
 
@@ -49,7 +54,7 @@ Dwa osobne modele, trenowane niezależnie (wspólna tylko klasa sieci `model/une
 | inference | raz na stronę: skan → `DetectedLine` | opcjonalnie per linia: `restore()` |
 
 Kolejność trenowania dowolna — jeden moduł od zera naraz. Tor D nie czeka na tor S
-(`splitter_fallback.py` albo linie prosto z `crnn-ocr/data/raw/`).
+(trenuje się na liniach prosto z `data/raw/`, loader crnn-ocr bez zmian).
 
 ## Struktura katalogów
 
@@ -66,19 +71,18 @@ unet-diffusion-ocr/
 │   ├── d0_grid.md             # wpis bramki D0: siatka 200 próbek + sha manifestu
 │   ├── d1_gate.md             # wpis bramki D1: overfit + roundtrip restore
 │   ├── d2_restore.md          # wpis bramki D2: restore SDEdit, siatka t0
-│   └── d3_cer.md              # wpis bramki D3: ΔCER na CRNN z crnn-ocr
+│   ├── d3_cer.md              # wpis bramki D3: ΔCER na CRNN z crnn-ocr
+│   └── s_gate.md              # wpisy bramek S0/S1: renderer + overfit detektora
 │
 ├── configs/
-│   ├── detect.yaml            # hiperparametry detektora (S-tor)
-│   ├── diffusion.yaml         # hiperparametry dyfuzora (D-tor)
+│   ├── diffusion.yaml         # hiperparametry OBU torów (diffusion, restore, d3, detect)
 │   └── schedule.py            # harmonogram cosinusowy + q_sample + t_frac_to_idx (tylko dyfuzor)
 │
 ├── data/
 │   ├── __init__.py
-│   ├── mask_dataset.py        # strony + maski bazowych linii (S0)
+│   ├── renderer.py            # renderer stron + maski GT baseline'ów (S0) + BAND_ABOVE/BELOW
 │   ├── line_dataset.py        # czyste linie (1,32,W) [0,1] do treningu dyfuzora (gotowe)
-│   ├── degrade.py             # G-degradacja (q_sample, siatka t_degr) + R-degradacje
-│   └── splitter_fallback.py   # v0: profilowanie rzędów (testy bez U-Net detekcyjnego)
+│   └── degrade.py             # G-degradacja (q_sample, siatka t_degr) + R-degradacje
 │
 ├── model/
 │   ├── __init__.py
@@ -88,18 +92,19 @@ unet-diffusion-ocr/
 │
 ├── pipeline/
 │   ├── __init__.py
-│   ├── detect.py              # strona → maska → DetectedLine (S2)
-│   ├── dewarp.py              # resize H=32, prostowanie, skala [0,1]
+│   ├── detect.py              # detect_lines: strona → maska → DetectedLine (S2)
+│   ├── dewarp.py              # dewarp: model-free baseline z atramentu, resize H=32, [0,1] (S3)
 │   ├── restore.py             # pętla SDEdit (DDIM od t0 do 0) + brama/skip (D2)
 │   └── ocr_bridge.py          # mostek D→CRNN: OCRReader + cer z ../crnn-ocr (D3)
 │
 ├── metrics.py                 # ΔCER retrofit — restore na val → data/restored/ → ewaluacja CRNN na obu katalogach
-├── train_detect.py            # trening detektora: maski, BCE+Dice (S1)
+├── train_detect.py            # trening detektora: maski, BCE+Dice, EMA, bramka --overfit (S1)
 ├── train_unet.py              # trening dyfuzora: ε-prediction, MSE, EMA (D1)
 ├── evaluate.py                # ΔCER + mapa 2D (t_degr, t0) — D3
-├── infer.py                   # skan → lista naprawionych linii (PNG per linia)
+├── infer.py                   # skan → lista naprawionych linii (SZKIELET — po pełnym treningu)
 ├── make_d0_grid.py            # bramka D0: siatka 200 próbek G → runs/d0_grid/ (manifest JSONL + sha256)
 ├── make_d2_sheet.py           # bramka D2: restore 1 linii, siatka t0 → runs/d2_restore/
+├── make_s0_sheet.py           # bramka S0: renderer stron + maski GT → runs/s0_render/ (overlay + sha256)
 │
 ├── runs/                      # logi TensorBoard + artefakty bramek D0-D3 i smoke (IGNOROWANE)
 ├── checkpoints/               # modele (IGNOROWANE): detect/, diffusion/
@@ -107,7 +112,9 @@ unet-diffusion-ocr/
 └── tests/                     # kontrakt→test→status (docs/contracts.md):
                                # test_schedule, test_line_dataset, test_contracts,
                                # test_model, test_restore, test_d3, test_smoke,
-                               # test_smoke_artifacts, test_real_flow
+                               # test_smoke_artifacts, test_real_flow,
+                               # test_s (kontrakty S), test_s_smoke,
+                               # test_s_smoke_artifacts, test_s_real_flow
 ```
 
 `data/raw/`, `runs/`, `checkpoints/` ignorowane przez git — dane i artefakty, nie kod.
@@ -143,15 +150,16 @@ def restore(degraded: Tensor, t0: float | None = None) -> Tensor:
 
 ## Kamienie milowe
 
-| Tor | Zadanie | Definicja gotowości |
-|---|---|---|
-| D0 | adapter danych + degradacje G/R | loader linii (= LineDataset z crnn-ocr); 200 próbek siatki G |
-| D1 | trening U-Net dyfuzyjnego | próbki DDIM = spójne linie; overfit-check na 1 batchu |
-| D2 | pętla SDEdit `restore()` | działa na 1 zdegradowanej linii; siatka t0 {0.2, 0.3, 0.5, 0.7} |
-| D3 | ewaluacja ΔCER | raport na CRNN z crnn-ocr; decyzja: włącz / odłóż / iteruj (v2) |
-| S0 | renderer: linie → strony + maski GT | maski spójne z renderem |
-| S1 | trening U-Net detekcyjnego | maska spójna na stronach testowych; overfit-check |
-| S2 | postprodukcja: maska → `DetectedLine` | bboxy vs 10–20 ręcznie anotowanych linii |
+| Tor | Zadanie | Definicja gotowości | Status |
+|---|---|---|---|
+| D0 | adapter danych + degradacje G/R | loader linii (= LineDataset z crnn-ocr); 200 próbek siatki G | gotowy (`docs/d0_grid.md`) |
+| D1 | trening U-Net dyfuzyjnego | próbki DDIM = spójne linie; overfit-check na 1 batchu | gotowy (`docs/d1_gate.md`) |
+| D2 | pętla SDEdit `restore()` | działa na 1 zdegradowanej linii; siatka t0 {0.2, 0.3, 0.5, 0.7} | gotowy (`docs/d2_restore.md`) |
+| D3 | ewaluacja ΔCER | raport na CRNN z crnn-ocr; decyzja: włącz / odłóż / iteruj (v2) | gotowy (`docs/d3_cer.md`) |
+| S0 | renderer: linie → strony + maski GT | maski spójne z renderem | gotowy (`docs/s_gate.md`) |
+| S1 | trening U-Net detekcyjnego | maska spójna na stronach testowych; overfit-check | gotowy (`docs/s_gate.md`) |
+| S2 | postprodukcja: maska → `DetectedLine` | bboxy vs 10–20 ręcznie anotowanych linii | v0 gotowy (testy syntetyczne; anotacje realne — po ehri-pl-lines) |
+| S3 | dewarp: `DetectedLine` → linia (1,32,W) | kontrakt [0,1]/H=32 + prostowanie | gotowy (`tests/test_s.py`) |
 
 ## Dane
 
@@ -180,8 +188,9 @@ ocr-pl-lines — MIT.
 ```bash
 conda env create -f environment.yml
 conda activate unet_diffusion_ocr
-python -m pytest tests/           # bramka: testy kontraktów (schedule, loader, styki, restore, smoke)
+python -m pytest tests/           # bramka: testy kontraktów obu torów (schedule, loader, styki, restore, smoke, tor S)
 python -m tests.test_smoke        # flow na syntetycznej linii: in/out każdego etapu toru D
+python -m tests.test_s_smoke      # flow na syntetycznej stronie: in/out każdego etapu toru S
 ruff check .                      # linter, konfiguracja jak w crnn-ocr
 ```
 
@@ -221,9 +230,47 @@ Co gdzie patrzeć:
 - `runs/d3_cer/` — `summary.json` + `heatmap.png` (ΔCER per (t_degr, t0),
   halucynacje) + `manifest.jsonl` (per linia); pełny odczyt: `docs/d3_cer.md`.
 
+## Szybki test toru S (od zera)
+
+Drabina lustrzana do toru D (smoke → artifacts → real_flow), potem bramki.
+Zero pobierania danych (linie PIL albo val-fallback). Parametry toru S:
+sekcja `detect` w `configs/diffusion.yaml`:
+
+```bash
+python -m pytest tests/test_s.py -v            # 1. kontrakty S: renderer, determinizm, spójność rotacji, loss, splitter, dewarp, integracja S2->S3
+python -m tests.test_s_smoke                   # 2. mechanika toru na 1 stronie: render -> 1 krok treningu -> mapa p -> linie -> dewarp -> (OCR)
+python -m tests.test_s_smoke_artifacts         # 3. to samo + artefakty do przejrzenia: runs/s_smoke_flow/ (overlay, linie, summary.json z sha256)
+python make_s0_sheet.py                        # 4. bramka S0: strony + maski GT + overlay -> runs/s0_render/ (sha256 stabilne)
+python make_s0_sheet.py --from-val             #    to samo z liniami data/raw/val
+python train_detect.py --overfit              # 5. bramka S1: overfit 2 stron val, val(EMA) < 0.15 -> checkpoints/detect/overfit.pt
+python -m pytest tests/test_s_real_flow.py -v # 6. realny flow: strona val + overfit.pt, pokrycie GT >= 80% (skip bez artefaktów)
+python train_detect.py                         # 7. pełny trening detektora -> checkpoints/detect/detect_best.pt
+```
+
+Co gdzie patrzeć:
+
+- `tests/test_s.py::test_render_rotation_consistency` — zaporowy test
+  zgodności maski/manifestu/atramentu po rotacji ±2° (błąd znaku w macierzy
+  obrotu łapie empirycznie),
+- `python -m tests.test_s_smoke` — najszybsze spojrzenie na przepływ S:
+  in/out każdego etapu (strona, maska, loss, mapa p, DetectedLine, dewarp,
+  tekst z CRNN); zero danych, ~10 s na CPU,
+- `runs/s_smoke_flow/overlay.png` — czerwone pasy baseline'ów na środkach
+  linii na pochylonej stronie; `contact_sheet.png` — dewarpowane linie;
+  `summary.json` z sha256 (dwa przebiegi dają te same hashe),
+- `runs/s0_render/overlay_*.png` + `summary.json` — bramka S0 (sha stabilne),
+- `checkpoints/detect/overfit.pt` + `runs/s1_overfit/summary.json` — bramka S1
+  (val na wagach EMA); pełny odczyt: `docs/s_gate.md`,
+- `python -m tests.test_s_real_flow` — realna strona val (poza batchem
+  overfitu) + EMA z ckpt: raport pokrycia GT + grafika do
+  `runs/s_real_flow/`,
+- tor S→D end-to-end: `detect_proba` → `detect_lines` → `dewarp` →
+  `(1,32,W)` [0,1] — potem opcjonalnie `restore` (tor D) i CRNN.
+
 ## Integracja z crnn-ocr
 
-`infer.py` zwraca naprawione linie `(1, 32, W)` [0,1] — kontrakt identyczny z wyjściem
+`infer.py` (szkielet — po pełnym treningu torów) ma zwracać naprawione linie
+`(1, 32, W)` [0,1] — kontrakt identyczny z wyjściem
 dewarpa, więc CRNN (collate → CRNN → greedy CTC) konsumuje bez zmian w loaderze.
 Najprostszy retrofit: restore na `data/raw/val` → zapis do `data/restored/val/` →
 ta sama ewaluacja CRNN na obu katalogach.

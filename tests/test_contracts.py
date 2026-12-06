@@ -7,7 +7,6 @@ marker i test staje się bramką. Żaden test nie zalega czerwony "na zapas".
 Uruchomienie: python -m pytest tests/test_contracts.py
 (albo python -m tests.test_contracts)
 """
-import pytest
 import torch
 from PIL import Image
 
@@ -72,7 +71,6 @@ def test_restore_passthrough_contract(mini_ckpt_path):
                                ddim_steps=10, seed=1), x)
 
 
-@pytest.mark.skip(reason="S2: dewarp — implementacja w pipeline/dewarp.py")
 def test_dewarp_contract():
     import numpy as np
 
