@@ -40,4 +40,30 @@ d3:                               # ΔCER (evaluate.py) — mostek do crnn-ocr
   crnn_ckpt: checkpoints/best.pt  # względem crnn_repo
   t_degr_grid: [0.3, 0.5, 0.7]    # podzbiór diffusion.t_degr_grid (koszt ewaluacji)
   out: runs/d3_cer                # summary.json + manifest.jsonl + heatmap.png
+detect:                           # S-tor: detekcja linii (renderer S0, trening S1)
+  page_h: 768                     # strona syntetyczna (wielokrotność 8)
+  page_w: 576
+  margin: 40                      # margines strony
+  slot_min: 40                    # odstęp pięciolinijki = pitch między liniami (px)
+  slot_max: 52
+  max_lines: 16                   # max linii na stronę
+  rotation_deg: 2.0                # rotacja strony: theta ~ U(-2°, 2°)
+  val_pages: 20                    # VAL pre-render ze stałym seedem (train_detect.py)
+  pool_limit: 200                  # pula linii z data/raw do renderu
+  train:                           # pełny trening: strony renderowane on-the-fly
+    steps: 20000
+    batch: 4
+    lr: 2.0e-4
+    ema_decay: 0.99
+    val_every: 500
+  overfit:                         # bramka S1: pierwsze 2 strony val, val(EMA) < loss_target
+    steps: 3000
+    batch: 2
+    lr: 3.0e-4
+    ema_decay: 0.99
+    loss_target: 0.15
+    val_every: 100
+  postprocess:                     # S2: detect_lines (threshold + komponenty)
+    score_min: 0.5
+    min_len_px: 48
 
